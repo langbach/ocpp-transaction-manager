@@ -109,7 +109,9 @@ class TransactionManager:
         self._generation = 0
         self._started_in: dict[Outlet, int] = {}
         self._displaced: dict[Id, None] = {}
-        self._direct: set[Outlet] = set()
+        # Present once a low reading suggested session energy. False after a
+        # later reading fitted the register again.
+        self._direct: dict[Outlet, bool] = {}
         self._inlet: set[Outlet] = set()
         self._outlet_time: dict[Outlet, _StopTime] = {}
 
@@ -144,7 +146,7 @@ class TransactionManager:
         self._multiphase.pop(p, None)
         self._outlet_time.pop(p, None)
         self._inlet.discard(p)
-        self._direct.discard(p)
+        self._direct.pop(p, None)
         self._live[p] = session
         self._started_in[p] = self._generation
         # A start for a restored ID confirms that session.
@@ -287,7 +289,7 @@ class TransactionManager:
             if newer:
                 self._outlet_time[outlet] = stamp
             if outlet in self._inlet:
-                self._direct.discard(outlet)
+                self._direct.pop(outlet, None)
                 self._inlet.discard(outlet)
         elif (
             inlet
@@ -300,8 +302,10 @@ class TransactionManager:
             return result
         session = match.session
         if fresh and session.baseline is not None and total < session.baseline - Decimal("0.01"):
-            self._direct.add(outlet)
-        if session.direct or outlet in self._direct:
+            self._direct[outlet] = True
+        elif outlet in self._direct and total >= session.baseline:
+            self._direct[outlet] = False
+        if session.direct or self._direct.get(outlet):
             return replace(result, kwh=total)
         return replace(result, kwh=session.energy(total), register_kwh=total)
 
@@ -310,7 +314,7 @@ class TransactionManager:
         if session.tx in self._displaced or any(key[0] == session.tx for key in self._receipts):
             return True
         p = session.outlet
-        if session.baseline is None or session.direct or p in self._direct:
+        if session.baseline is None or session.direct or self._direct.get(p):
             return False
         # The register never runs backwards, so an earlier session ended at or
         # below this baseline. Equality is only telling once energy has flowed.
@@ -368,14 +372,22 @@ class TransactionManager:
         # A closing outlet total can be the first reading after an inlet.
         # Only inferred mode is reset. A host-supplied mode remains authoritative.
         switched = total is not None and p in self._inlet
-        direct = session.direct or (p in self._direct and not switched)
-        kwh = total if direct else session.energy(total) if total is not None else None
-        if kwh is None and not direct:
-            total = Decimal(meter_stop) / 1000
-            kwh = session.energy(total)
+        inferred = None if switched or session.direct else self._direct.get(p)
+        direct = session.direct
+        kwh = session.energy(total) if total is not None else None
+        # Once the readings disagreed about their mode, meterStop outranks them.
+        if not direct and (kwh is None or inferred is not None):
+            register = Decimal(meter_stop) / 1000
+            energy = session.energy(register)
+            if energy is not None:
+                total, kwh = register, energy
+            elif kwh is None and inferred:
+                direct, kwh = True, total
+            elif kwh is None:
+                total = register
         self._outlet_time.pop(p, None)
         self._inlet.discard(p)
-        self._direct.discard(p)
+        self._direct.pop(p, None)
         self._live.pop(p, None)
         self._saved.pop(p, None)
         self._started_in.pop(p, None)

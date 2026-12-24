@@ -77,23 +77,29 @@ observable. They can stay in the application even if matching is shared.
   call and combine fragments of that observation. Periodic readings take
   precedence over clock readings. A fresh outlet value more than 0.01 kWh
   below the baseline suggests direct session reporting for that connector.
-  This heuristic can misclassify meter resets. A switch from inlet to outlet
-  clears the inferred mode. An undated periodic inlet reading may establish
+  This heuristic can misclassify a single bad reading or a meter reset. The
+  inferred mode ends when a total reaches the baseline again, so readings of
+  a charger that reports session energy are wrong once a session uses more
+  than its baseline. Set `Session.direct` for such a charger. A switch from
+  inlet to outlet also clears the inferred mode. An undated periodic inlet reading may establish
   location before the first outlet observation after a reboot. It cannot
-  establish activity or supersede a dated outlet reading. The host can explicitly set `Session.direct`.
+  establish activity or supersede a dated outlet reading.
 - Baselines and results use decimal kWh. OCPP 1.6 `meterStop` uses integer Wh.
   At the exact stop time, an explicit outlet end total or isolated L1/L1-N
   may replace it when no second line phase has been observed on that outlet.
-  A second phase counts even when its value is unreadable.
+  A second phase counts even when its value is unreadable. After an inferred
+  direct reading, `meterStop` minus the baseline takes precedence over the
+  end total. The end total counts as session energy only when `meterStop` is
+  below the baseline too, or when the host set `Session.direct`.
 - Clock corrections and whole-second timestamps can make a real stop older
   than activity already seen, including voltage telemetry. The exact owner is
   still closed and `time_anomaly` is set. The stop is held instead when the
   manager remembers an earlier session with that ID, or when `meterStop` shows
   that the register had not passed this session's baseline. After a reboot there is no activity to compare with
   until the next reading.
-- Split phases are reported separately in `phase_kwh`.
-  Inlet readings are never substituted for an outlet baseline. A missing
-  result means no update. Do not use this experiment for billing.
+- Split phases are reported separately in `phase_kwh`. Inlet readings are
+  never substituted for an outlet baseline. A missing result means no
+  update. Do not use this experiment for billing.
 - The host supplies station-unique transaction IDs. Retry receipts are
   in memory only, limited to 128 recent stops plus the last stop per
   connector. Reused IDs and delayed traffic outside that window are unsafe.

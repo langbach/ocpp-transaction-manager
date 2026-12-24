@@ -94,7 +94,7 @@ def test_boot_replay_is_port_local(reverse):
     clock = read(B, 2, sample(0.5, context="Sample.Clock", phase="L1-N"))
     assert clock.kwh == D("0.5") and clock.register_kwh is None
     assert read(A, 3, sample(100.3)).register_kwh == D("100.3")
-    assert read(B, 4, sample(101)).kwh == 101
+    assert read(B, 4, sample(0.6)).kwh == D("0.6")
     station.stop(2, group(5)["timestamp"], 100000, generation=1)
     assert read(A, 6, sample(100.4)).kwh == D("0.4")
 
@@ -115,7 +115,7 @@ def test_mode_switch_and_clock_precedence(phase):
     assert read(2, sample(1, context="Sample.Clock")).kwh is None
     last = read(5, sample(0.98, context="Sample.Clock", phase=phase))
     assert last.kwh == D("0.98") and last.register_kwh is None
-    assert read(6, sample(104)).kwh == 104
+    assert read(6, sample(104)).kwh == 4
 
 
 def test_rollback_does_not_revive_a_stale_total():
@@ -210,13 +210,13 @@ def test_location_switch_after_boot(inlet_context, outlet_context, explicit):
     assert result.register_kwh == (None if explicit else 102)
 
 
-def test_first_outlet_clock_sets_new_mode_only_once():
+def test_first_outlet_clock_does_not_fix_the_mode():
     station = TransactionManager([A])
     station.start(Session(A, 1, D(100)))
     station.meter(A, 1, group(1, sample(101, location="Inlet")), generation=0)
     clock = group(2, sample(1, context="Sample.Clock"))
     assert station.meter(A, 1, clock, generation=0).kwh == 1
-    assert station.meter(A, 1, group(3, sample(102)), generation=0).kwh == 102
+    assert station.meter(A, 1, group(3, sample(102)), generation=0).kwh == 2
 
 
 @pytest.mark.parametrize("seconds,expected", [(1, 5), (2, 5), (3, 1)])
@@ -263,10 +263,10 @@ def test_inlet_cannot_displace_newer_outlet_energy(first_outlet_is_stop, inlet_t
     inlet = group(inlet_time, sample(101, location="Inlet"))
     assert not station.meter(A, 1, inlet, generation=0).activity
     if not first_outlet_is_stop:
-        assert station.meter(A, 1, group(4, sample(102)), generation=0).kwh == 102
-    end = group(5, final(103))
-    result = station.stop(1, end["timestamp"], 105000, generation=0, closing=[end])
-    assert result.kwh == 103 and result.register_kwh is None
+        assert station.meter(A, 1, group(4, sample(2)), generation=0).kwh == 2
+    end = group(5, final(3))
+    result = station.stop(1, end["timestamp"], 3000, generation=0, closing=[end])
+    assert result.kwh == 3 and result.register_kwh is None
 
 
 @pytest.mark.parametrize("timestamp", [None, "invalid"])
@@ -281,8 +281,9 @@ def test_undated_inlet_after_reboot(timestamp, prior_outlet):
     inlet = group(2, sample(101, location="Inlet"))
     inlet["timestamp"] = timestamp
     assert not station.meter(A, 1, inlet, generation=1).activity
-    result = station.meter(A, 1, group(3, sample(102)), generation=1)
-    assert result.kwh == (102 if prior_outlet else 2)
+    end = group(3, final(1.5))
+    result = station.stop(1, end["timestamp"], 1500, generation=1, closing=[end])
+    assert result.kwh == (D("1.5") if prior_outlet else None)
 
 
 @pytest.mark.parametrize(
@@ -298,3 +299,65 @@ def test_unreadable_peer_phase_cannot_promote_closing_l1(peer, split):
     result = station.stop(1, group(4)["timestamp"], 112000, generation=0, closing=closing)
     assert result.kwh == 12 and result.register_kwh == 112
     assert result.phase_kwh == (("L1", D(104)),)
+
+
+@pytest.mark.parametrize("low", [[0], [0, 0.2, 0.4]])
+@pytest.mark.parametrize("closing", [[], [group(9, final(2963.801))]])
+def test_low_readings_do_not_make_the_lifetime_register_session_energy(low, closing):
+    station = TransactionManager([A])
+    station.start(Session(A, 1, D("2959.900")))
+
+    def read(second, value):
+        return station.meter(A, 1, group(second, sample(value)), generation=0)
+
+    assert read(1, 2960.5).kwh == D("0.6")
+    for second, value in enumerate(low, 2):
+        read(second, value)
+    recovered = read(6, 2961.5)
+    assert recovered.kwh == D("1.6") and recovered.register_kwh == D("2961.5")
+    result = station.stop(1, group(9)["timestamp"], 2963801, generation=0, closing=closing)
+    assert result.kwh == D("3.901") and result.register_kwh == D("2963.801")
+
+
+@pytest.mark.parametrize("closing", [[], [group(9, final(2963.801))], [group(9, final(0))]])
+def test_meter_stop_counts_when_the_last_reading_was_low(closing):
+    station = TransactionManager([A])
+    station.start(Session(A, 1, D("2959.900")))
+    station.meter(A, 1, group(1, sample(0)), generation=0)
+    result = station.stop(1, group(9)["timestamp"], 2963801, generation=0, closing=closing)
+    assert result.kwh == D("3.901") and result.register_kwh == D("2963.801")
+
+
+def direct_charger():
+    station = TransactionManager([A])
+    station.start(Session(A, 1, D(100)))
+    for second, value in enumerate([0.5, 1, 1.5], 1):
+        result = station.meter(A, 1, group(second, sample(value)), generation=0)
+        assert result.kwh == D(str(value)) and result.register_kwh is None
+    return station
+
+
+def test_session_energy_is_still_recognised_until_stop():
+    end = group(9, final(2))
+    result = direct_charger().stop(1, end["timestamp"], 2000, generation=0, closing=[end])
+    assert result.kwh == 2 and result.register_kwh is None
+    # Without a closing total, the last reading remains the only evidence.
+    assert direct_charger().stop(1, end["timestamp"], 2000, generation=0).kwh is None
+
+
+def test_meter_stop_corrects_session_energy_that_passed_the_baseline():
+    station = TransactionManager([A])
+    station.start(Session(A, 1, D(10)))
+    assert station.meter(A, 1, group(1, sample(9)), generation=0).kwh == 9
+    station.meter(A, 1, group(2, sample(11)), generation=0)
+    end = group(9, final(12))
+    assert station.stop(1, end["timestamp"], 22000, generation=0, closing=[end]).kwh == 12
+
+
+def test_host_supplied_direct_mode_is_never_left():
+    station = TransactionManager([A])
+    station.start(Session(A, 1, D(10), direct=True))
+    assert station.meter(A, 1, group(1, sample(9)), generation=0).kwh == 9
+    assert station.meter(A, 1, group(2, sample(11)), generation=0).kwh == 11
+    end = group(9, final(12))
+    assert station.stop(1, end["timestamp"], 22000, generation=0, closing=[end]).kwh == 12
