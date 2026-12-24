@@ -120,15 +120,16 @@ class TransactionManager:
             raise ValueError("Unexpected or late snapshot")
         self._saved[p] = session
 
-    def start(self, session: Session):
-        """Only an explicit start can replace a live session."""
+    def start(self, session: Session) -> Session | None:
+        """Only an explicit start can replace a session. Return an unclosed one it displaces."""
         p = session.outlet
         if p not in self._ports:
             raise ValueError("Unknown outlet")
         if p in self._live and self._live[p].tx == session.tx:
             if self._live[p] != session:
                 raise ValueError("Conflicting start")
-            return
+            return None
+        displaced = self._live.get(p) or self._saved.get(p)
         self._saved.pop(p, None)
         self._last_activity.pop(p, None)
         self._registers.pop(p, None)
@@ -137,6 +138,8 @@ class TransactionManager:
         self._inlet.discard(p)
         self._direct.discard(p)
         self._live[p] = session
+        # A start for a restored ID confirms that session.
+        return displaced if displaced and displaced.tx != session.tx else None
 
     def resolve(self, tx: Id, outlet: Outlet | None = None) -> Decision:
         """A saved row is a candidate, never by itself proof of ongoing activity."""

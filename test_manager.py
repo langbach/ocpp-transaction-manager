@@ -344,3 +344,19 @@ def test_neutral_alone_does_not_establish_a_second_phase(hub):
     neutral = hub.meter(A, 42, bucket(11, 0, phase="N"), generation=0)
     assert neutral.kwh is None
     assert hub.meter(A, 42, bucket(12, 5, phase="L1-N"), generation=0).kwh == 4
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_start_reports_displaced_unclosed_session(hub, saved):
+    old = Session(A, 42, D(1))
+    assert (hub.restore if saved else hub.start)(old) is None
+    assert hub.start(Session(B, 7, D(1))) is None
+    assert hub.start(Session(A, 43, D(5))) == old
+    assert hub.start(Session(A, 43, D(5))) is None
+    hub.stop(43, END, 6000, generation=0)
+    assert hub.start(Session(A, 44, D(6))) is None
+
+
+def test_start_confirming_a_restored_session_displaces_nothing(hub):
+    hub.restore(Session(A, 42, D(1), estimated=True))
+    assert hub.start(Session(A, 42, D(1))) is None
