@@ -83,6 +83,8 @@ class Decision:
     activity: bool = False
     register_kwh: Decimal | None = None
     phase_kwh: tuple[tuple[str, Decimal], ...] = ()
+    # The stop is stamped before activity already seen in its session.
+    time_anomaly: bool = False
 
 
 Receipt = tuple[int, _StopTime, int]
@@ -106,6 +108,7 @@ class TransactionManager:
         self._last_activity: dict[Outlet, _StopTime] = {}
         self._generation = 0
         self._started_in: dict[Outlet, int] = {}
+        self._displaced: dict[Id, None] = {}
         self._direct: set[Outlet] = set()
         self._inlet: set[Outlet] = set()
         self._outlet_time: dict[Outlet, _StopTime] = {}
@@ -145,7 +148,12 @@ class TransactionManager:
         self._live[p] = session
         self._started_in[p] = self._generation
         # A start for a restored ID confirms that session.
-        return displaced if displaced and displaced.tx != session.tx else None
+        if displaced is None or displaced.tx == session.tx:
+            return None
+        self._displaced[displaced.tx] = None
+        if len(self._displaced) > 128:
+            del self._displaced[next(iter(self._displaced))]
+        return displaced
 
     def resolve(self, tx: Id, outlet: Outlet | None = None) -> Decision:
         """A saved row is a candidate, never by itself proof of ongoing activity."""
@@ -297,6 +305,20 @@ class TransactionManager:
             return replace(result, kwh=total)
         return replace(result, kwh=session.energy(total), register_kwh=total)
 
+    def _earlier_use(self, session: Session, meter_stop: Decimal) -> bool:
+        """Look for evidence that a delayed stop belongs to an earlier use of the ID."""
+        if session.tx in self._displaced or any(key[0] == session.tx for key in self._receipts):
+            return True
+        p = session.outlet
+        if session.baseline is None or session.direct or p in self._direct:
+            return False
+        # The register never runs backwards, so an earlier session ended at or
+        # below this baseline. Equality is only telling once energy has flowed.
+        latest = self._registers.get(p)
+        used = latest is not None and latest.location == "Outlet"
+        used = used and latest.highest > session.baseline
+        return meter_stop < session.baseline or (used and meter_stop == session.baseline)
+
     def stop(
         self,
         tx: int,
@@ -310,7 +332,7 @@ class TransactionManager:
         """Resolve an OCPP 1.6 stop. Never fall back to an unrelated live port.
 
         The message names no connector. The host can name the outlet when it
-        has evidence of its own that settles an ambiguous stop.
+        has evidence of its own that settles an ambiguous or held stop.
         """
         stamp = _stop_time(timestamp)
         if (
@@ -335,8 +357,11 @@ class TransactionManager:
         if generation < self._started_in.get(p, 0):
             return Decision(Outcome.STALE)
         boundary = self._last_activity.get(p)
-        if boundary and boundary > stamp:
-            return Decision(Outcome.STALE)
+        # Clock corrections and whole-second stamps make real stops look old.
+        # An exact owner closes unless the ID shows signs of an earlier use.
+        late = boundary is not None and boundary > stamp
+        if late and outlet is None and self._earlier_use(session, Decimal(meter_stop) / 1000):
+            return Decision(Outcome.STALE, time_anomaly=True)
         total, phases = final_reading(
             closing, stamp, multiphase="Outlet" in self._multiphase.get(p, ())
         )
@@ -362,5 +387,10 @@ class TransactionManager:
         if len(self._receipts) > 128:
             del self._receipts[next(iter(self._receipts))]
         return Decision(
-            Outcome.CLOSED, session, kwh, register_kwh=None if direct else total, phase_kwh=phases
+            Outcome.CLOSED,
+            session,
+            kwh,
+            register_kwh=None if direct else total,
+            phase_kwh=phases,
+            time_anomaly=late,
         )

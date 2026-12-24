@@ -31,7 +31,9 @@ def ambiguity():
     settled = station.stop(42, END, 5000, generation=station.generation, outlet=B)
     assert settled.outcome == Outcome.CLOSED and settled.kwh == Decimal(3)
     assert station.resolve(42).session.outlet == A
-    print(f"Two ports  42 {result.outcome}, then {settled.outcome} on connector 2 at {settled.kwh} kWh")
+    print(
+        f"Two ports  42 {result.outcome}, then {settled.outcome} on connector 2 at {settled.kwh} kWh"
+    )
 
 
 def retry():

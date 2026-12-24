@@ -45,8 +45,9 @@ the car is charging.
 | Multiple candidates, no connector | `ambiguous` | Keep all candidates intact. Name the connector once known |
 | A different live session owns the named connector, or a reading predates a reboot | `stale` | Discard that work |
 | A stop was received before a reboot that the current session started after | `stale` | Leave the session open |
+| A stop is older than the last activity and its ID shows signs of an earlier use | `stale` with `time_anomaly` | Hold it. Name the connector to close anyway |
 | A previously accepted stop is repeated | `duplicate` | Leave any successor alone |
-| A stop has an exact owner and passes the time checks | `closed` | Persist the result |
+| A stop has an exact owner | `closed` | Persist the result. Check the clock if `time_anomaly` is set |
 
 The **open question** is whether an optional matching helper belongs in the
 Python OCPP library. The energy rules below are included to make wrong matches
@@ -84,8 +85,13 @@ observable. They can stay in the application even if matching is shared.
   At the exact stop time, an explicit outlet end total or isolated L1/L1-N
   may replace it when no second line phase has been observed on that outlet.
   A second phase counts even when its value is unreadable.
-  Fresh voltage telemetry also protects a session against an older stop.
-  Split phases are reported separately in `phase_kwh`.
+- Clock corrections and whole-second timestamps can make a real stop older
+  than activity already seen, including voltage telemetry. The exact owner is
+  still closed and `time_anomaly` is set. The stop is held instead when the
+  manager remembers an earlier session with that ID, or when `meterStop` shows
+  that the register had not passed this session's baseline. After a reboot there is no activity to compare with
+  until the next reading.
+- Split phases are reported separately in `phase_kwh`.
   Inlet readings are never substituted for an outlet baseline. A missing
   result means no update. Do not use this experiment for billing.
 - The host supplies station-unique transaction IDs. Retry receipts are

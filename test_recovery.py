@@ -174,12 +174,13 @@ def test_known_multiphase_outlet(when, phase):
 
 
 @pytest.mark.parametrize("context", ["Sample.Periodic", "Sample.Clock"])
-def test_voltage_activity_guards_stop(context):
+def test_voltage_activity_after_stop_is_reported(context):
     station = TransactionManager([A])
     station.restore(Session(A, 1, D(1)))
     data = group(2, sample(231, measurand="Voltage", unit="V", context=context))
     assert station.meter(A, 1, data, generation=0).activity
-    assert station.stop(1, END, 5000, generation=0).outcome == Outcome.STALE
+    result = station.stop(1, END, 5000, generation=0)
+    assert result.outcome == Outcome.CLOSED and result.time_anomaly
 
 
 def test_new_session_clears_phase_history():

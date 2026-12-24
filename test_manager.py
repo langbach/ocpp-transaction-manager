@@ -111,7 +111,8 @@ def test_real_boot_and_stale_tasks(hub):
     hub.boot(requested=False)
     assert hub.meter(A, 1, bucket(56, 5), generation=0).outcome == Outcome.STALE
     assert hub.meter(A, 1, bucket(2, 2), generation=1).kwh == 1
-    assert hub.stop(1, bucket(1, 2)["timestamp"], 3000, generation=1).outcome == Outcome.STALE
+    late = hub.stop(1, bucket(1, 2)["timestamp"], 3000, generation=1)
+    assert late.outcome == Outcome.CLOSED and late.time_anomaly and late.kwh == 2
 
 
 def test_late_restore_and_replacement(hub):
@@ -226,7 +227,7 @@ def test_legacy_and_conservative_owner_rules():
 
 
 @pytest.mark.parametrize("kind", ["Inlet", "Voltage", "Outlet"])
-def test_activity_after_stop_prevents_late_closure(hub, kind):
+def test_activity_after_stop_is_reported_on_closure(hub, kind):
     hub.start(Session(A, 42, D(1)))
     hub.meter(A, 42, bucket(10, 4), generation=0)
     report = (
@@ -236,9 +237,10 @@ def test_activity_after_stop_prevents_late_closure(hub, kind):
     )
     assert hub.meter(A, 42, report, generation=0).activity
     assert not hub.meter(A, 42, report, generation=0).activity
-    assert hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0).outcome == Outcome.STALE
-    assert hub.resolve(42).session.outlet == A
-    assert hub.stop(42, END, 5000, generation=0).outcome == Outcome.CLOSED
+    result = hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0)
+    assert result.outcome == Outcome.CLOSED and result.time_anomaly
+    assert result.kwh == 4
+    assert hub.resolve(42).outcome == Outcome.UNKNOWN
 
 
 def test_lowercase_utc_keeps_clock_boundary(hub):
@@ -247,7 +249,8 @@ def test_lowercase_utc_keeps_clock_boundary(hub):
     report["timestamp"] = report["timestamp"].lower()
     assert hub.meter(A, 42, report, generation=0).kwh == 4
     assert hub.meter(A, 42, bucket(14, 3), generation=0).kwh is None
-    assert hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0).outcome == Outcome.STALE
+    result = hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0)
+    assert result.outcome == Outcome.CLOSED and result.time_anomaly
 
 
 def test_voltage_without_register_is_not_repeat_activity(hub):
@@ -259,7 +262,7 @@ def test_voltage_without_register_is_not_repeat_activity(hub):
     assert hub.meter(A, 1, report, generation=1).activity
 
 
-def test_phase_activity_protects_session_without_becoming_energy(hub):
+def test_phase_activity_is_reported_without_becoming_energy(hub):
     hub.start(Session(A, 42, D(1)))
     assert hub.meter(A, 42, bucket(10, 4), generation=0).kwh == 3
     group = bucket(14, 2, phase="L1")
@@ -267,16 +270,17 @@ def test_phase_activity_protects_session_without_becoming_energy(hub):
     result = hub.meter(A, 42, group, generation=0)
     assert result.activity and result.kwh is None
     assert not hub.meter(A, 42, group, generation=0).activity
-    assert hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0).outcome == Outcome.STALE
-    assert hub.resolve(42).session.outlet == A
-    assert hub.stop(42, END, 5000, generation=0).kwh == 4
+    result = hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0)
+    assert result.outcome == Outcome.CLOSED and result.time_anomaly
+    assert result.kwh == 4
 
 
 def test_invalid_phase_does_not_invalidate_stop(hub):
     hub.start(Session(A, 42, D(1)))
     hub.meter(A, 42, bucket(10, 4), generation=0)
     assert not hub.meter(A, 42, bucket(14, "nan", phase="L2"), generation=0).activity
-    assert hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0).outcome == Outcome.CLOSED
+    result = hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0)
+    assert result.outcome == Outcome.CLOSED and not result.time_anomaly
 
 
 @pytest.mark.parametrize("prior", [True, False])
@@ -290,8 +294,9 @@ def test_activity_independent_of_register_selection(hub, prior, location, phase,
     result = hub.meter(A, 42, bucket(14, value, phase=phase, location=location), generation=0)
     assert result.activity == (value == "2")
     assert result.kwh is None
-    outcome = hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0).outcome
-    assert outcome == (Outcome.STALE if value == "2" else Outcome.CLOSED)
+    result = hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0)
+    assert result.outcome == Outcome.CLOSED
+    assert result.time_anomaly == (value == "2")
 
 
 def test_implausible_final_reading_preserves_stop_fallback(hub):
@@ -313,7 +318,8 @@ def test_unusable_telemetry_is_not_activity(hub, value, fields):
     hub.restore(Session(A, 1, D(1)))
     result = hub.meter(A, 1, bucket(14, value, **fields), generation=0)
     assert not result.activity and not result.telemetry
-    assert hub.stop(1, bucket(12, 1)["timestamp"], 5000, generation=0).outcome == Outcome.CLOSED
+    closed = hub.stop(1, bucket(12, 1)["timestamp"], 5000, generation=0)
+    assert closed.outcome == Outcome.CLOSED and not closed.time_anomaly
 
 
 @pytest.mark.parametrize(
@@ -334,7 +340,8 @@ def test_invalid_voltage_format_cannot_block_stop(hub):
     assert not hub.meter(
         A, 42, bucket(14, "2__3", measurand="Voltage", unit="V"), generation=0
     ).activity
-    assert hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0).outcome == Outcome.CLOSED
+    result = hub.stop(42, bucket(12, 1)["timestamp"], 5000, generation=0)
+    assert result.outcome == Outcome.CLOSED and not result.time_anomaly
 
 
 def test_neutral_alone_does_not_establish_a_second_phase(hub):
@@ -429,3 +436,58 @@ def test_stop_received_before_the_session_started_cannot_close_it(hub):
     assert hub.stop(42, END, 5000, generation=0).outcome == Outcome.STALE
     assert hub.resolve(42).session.outlet == A
     assert hub.stop(42, END, 5000, generation=1).kwh == 2
+
+
+@pytest.mark.parametrize("stamp", ["2026-12-18T06:55:00Z", "2026-12-18T07:14:14Z"])
+def test_exact_owner_closes_despite_a_corrected_or_truncated_clock(hub, stamp):
+    hub.start(Session(A, 42, D(1)))
+    report = bucket(14, 5)
+    report["timestamp"] = "2026-12-18T07:14:14.400Z"
+    hub.meter(A, 42, report, generation=0)
+    result = hub.stop(42, stamp, 5500, generation=0)
+    assert result.outcome == Outcome.CLOSED and result.time_anomaly
+    assert result.kwh == D("4.5")
+    again = hub.stop(42, stamp, 5500, generation=0)
+    assert again.outcome == Outcome.DUPLICATE and not again.time_anomaly
+
+
+def test_normal_stop_has_no_time_anomaly(hub):
+    hub.start(Session(A, 42, D(1)))
+    hub.meter(A, 42, bucket(14, 5), generation=0)
+    assert not hub.stop(42, END, 5000, generation=0).time_anomaly
+
+
+@pytest.mark.parametrize("meter_stop", [4000, 5000])
+def test_register_shows_delayed_stop_belongs_to_an_earlier_use(hub, meter_stop):
+    """The stop of an earlier 42 cannot exceed the start value of this one."""
+    hub.start(Session(A, 42, D(5)))
+    hub.meter(A, 42, bucket(14, 6), generation=0)
+    held = hub.stop(42, bucket(2, 1)["timestamp"], meter_stop, generation=0)
+    assert held.outcome == Outcome.STALE and held.time_anomaly
+    assert hub.resolve(42).session.outlet == A
+    assert hub.stop(42, END, 7000, generation=0).kwh == 2
+
+
+@pytest.mark.parametrize("closed", [True, False])
+def test_delayed_stop_is_held_when_the_id_was_used_before(hub, closed):
+    """Registers of two connectors are unrelated, so meterStop proves nothing."""
+    hub.start(Session(A, 42, D(100)))
+    if closed:
+        hub.stop(42, bucket(1, 1)["timestamp"], 101000, generation=0)
+    else:
+        hub.start(Session(A, 43, D(104)))
+    hub.start(Session(B, 42, D(5)))
+    hub.meter(B, 42, bucket(14, 6), generation=0)
+    delayed = bucket(2, 1)["timestamp"]
+    held = hub.stop(42, delayed, 104000, generation=0)
+    assert held.outcome == Outcome.STALE and held.time_anomaly
+    assert hub.resolve(42).session.outlet == B
+    # The host can still settle it with evidence of its own.
+    assert hub.stop(42, delayed, 7000, generation=0, outlet=B).kwh == 2
+
+
+def test_zero_energy_session_closes_despite_a_time_anomaly(hub):
+    hub.start(Session(A, 42, D(5)))
+    hub.meter(A, 42, bucket(14, 5), generation=0)
+    result = hub.stop(42, bucket(2, 1)["timestamp"], 5000, generation=0)
+    assert result.outcome == Outcome.CLOSED and result.kwh == 0
