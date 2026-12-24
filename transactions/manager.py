@@ -99,7 +99,7 @@ class TransactionManager:
         self._saved: dict[Outlet, Session] = {}
         self._registers: dict[Outlet, _Register] = {}
         self._multiphase: dict[Outlet, set[str]] = {}
-        self._receipts: dict[Receipt, None] = {}
+        self._receipts: dict[Receipt, Outlet] = {}
         self._last: dict[Outlet, Receipt] = {}
         self._periodic = Periodic()
         self._periodic.accept_same_time_corrections = accept_same_time_corrections
@@ -129,6 +129,10 @@ class TransactionManager:
             if self._live[p] != session:
                 raise ValueError("Conflicting start")
             return None
+        if (p in self._last and self._last[p][0] == session.tx) or any(
+            key[0] == session.tx and port == p for key, port in self._receipts.items()
+        ):
+            raise ValueError("Transaction already closed")
         displaced = self._live.get(p) or self._saved.get(p)
         self._saved.pop(p, None)
         self._last_activity.pop(p, None)
@@ -341,7 +345,7 @@ class TransactionManager:
         self._registers.pop(p, None)
         self._multiphase.pop(p, None)
         self._last[p] = key
-        self._receipts[key] = None
+        self._receipts[key] = p
         if len(self._receipts) > 128:
             del self._receipts[next(iter(self._receipts))]
         return Decision(

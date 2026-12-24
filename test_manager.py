@@ -360,3 +360,27 @@ def test_start_reports_displaced_unclosed_session(hub, saved):
 def test_start_confirming_a_restored_session_displaces_nothing(hub):
     hub.restore(Session(A, 42, D(1), estimated=True))
     assert hub.start(Session(A, 42, D(1))) is None
+
+
+def test_late_duplicate_start_cannot_reopen_a_closed_id(hub):
+    hub.start(Session(A, 42, D(1)))
+    hub.stop(42, END, 5000, generation=0)
+    with pytest.raises(ValueError, match="already closed"):
+        hub.start(Session(A, 42, D(1)))
+    assert hub.resolve(42).outcome == Outcome.UNKNOWN
+    successor = Session(A, 43, D(5))
+    hub.start(successor)
+    with pytest.raises(ValueError, match="already closed"):
+        hub.start(Session(A, 42, D(1)))
+    assert hub.resolve(43).session == successor
+    assert hub.stop(42, END, 5000, generation=0).outcome == Outcome.DUPLICATE
+
+
+def test_last_closed_id_is_remembered_beyond_the_receipt_window(hub):
+    hub.start(Session(A, 1, None))
+    hub.stop(1, END, 1000, generation=0)
+    for tx in range(2, 140):
+        hub.start(Session(B, tx, None))
+        hub.stop(tx, END, 1000, generation=0)
+    with pytest.raises(ValueError, match="already closed"):
+        hub.start(Session(A, 1, None))

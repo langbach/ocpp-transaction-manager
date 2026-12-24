@@ -59,7 +59,9 @@ observable. They can stay in the application even if matching is shared.
   stations or trust snapshots supplied by a remote charger.
 - Restore trusted sessions before processing events. Use `start` for explicit
   new sessions. It returns the session it displaces when that session never
-  received a stop, so the application can settle it. Unknown or ambiguous stops are never assigned by elimination.
+  received a stop, so the application can settle it. A start for an ID that
+  was recently closed on the same connector is a late duplicate and raises
+  `ValueError`. Unknown or ambiguous stops are never assigned by elimination.
   Replay a held stop only when the application has new evidence.
 - The host classifies boot reports. A requested report keeps the timeline.
   A genuine restart calls `boot(requested=False)` before delivering new
