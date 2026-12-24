@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 
-from .closing import energy_value, final_reading, location_reading
+from .closing import energy_value, final_reading, location_reading, peer_phase
 from .common import DEFAULT_MEASURAND, Id, elapsed_minutes, owners, stored_time
 from .periodic import Periodic, _Register
 from .timing import _stop_time, _StopTime
@@ -213,10 +213,7 @@ class TransactionManager:
         # A reported peer phase rules out a single-phase total even if
         # its value cannot establish activity or be added to the register.
         multi = self._multiphase.get(outlet, set()).union(
-            s.get("location", "Outlet")
-            for s in samples
-            if s.get("measurand", DEFAULT_MEASURAND) == DEFAULT_MEASURAND
-            and s.get("phase") not in (None, "N", "L1", "L1-N")
+            s.get("location", "Outlet") for s in samples if peer_phase(s)
         )
         samples, phases = self._observations(samples)
         # Clock samples are evidence, not periodic ordering watermarks.

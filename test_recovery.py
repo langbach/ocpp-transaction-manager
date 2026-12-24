@@ -37,7 +37,7 @@ def test_select_closing_outlet(phase, split, reverse):
         final(9, location="Inlet"),
         sample(10),
         final(231, measurand="Voltage", phase="L2", unit="V"),
-        final(4, phase="L2", unit="A"),
+        final(4, measurand="Current.Import", phase="L2", unit="A"),
         final(5, format="SignedData"),
         final("", phase="L3", measurand="Voltage", unit="V"),
     ]
@@ -282,3 +282,18 @@ def test_undated_inlet_after_reboot(timestamp, prior_outlet):
     assert not station.meter(A, 1, inlet, generation=1).activity
     result = station.meter(A, 1, group(3, sample(102)), generation=1)
     assert result.kwh == (102 if prior_outlet else 2)
+
+
+@pytest.mark.parametrize(
+    "peer", [{"value": ""}, {"value": "nan"}, {"value": "6", "unit": "A"}, {"format": "SignedData"}]
+)
+@pytest.mark.parametrize("split", [False, True])
+def test_unreadable_peer_phase_cannot_promote_closing_l1(peer, split):
+    """meterStop holds all three phases. An isolated L1 would report 4 kWh."""
+    station = TransactionManager([A])
+    station.start(Session(A, 1, D(100)))
+    values = [final(104, phase="L1"), {**final(1, phase="L2"), **peer}]
+    closing = [group(4, v) for v in values] if split else [group(4, *values)]
+    result = station.stop(1, group(4)["timestamp"], 112000, generation=0, closing=closing)
+    assert result.kwh == 12 and result.register_kwh == 112
+    assert result.phase_kwh == (("L1", D(104)),)

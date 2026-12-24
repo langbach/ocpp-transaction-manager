@@ -79,6 +79,7 @@ observable. They can stay in the application even if matching is shared.
 - Baselines and results use decimal kWh. OCPP 1.6 `meterStop` uses integer Wh.
   At the exact stop time, an explicit outlet end total or isolated L1/L1-N
   may replace it when no second line phase has been observed on that outlet.
+  A second phase counts even when its value is unreadable.
   Fresh voltage telemetry also protects a session against an older stop.
   Split phases are reported separately in `phase_kwh`.
   Inlet readings are never substituted for an outlet baseline. A missing

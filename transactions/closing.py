@@ -14,6 +14,13 @@ def energy_value(sample):
     return Periodic._periodic_total({**sample, "phase": None, "context": "Sample.Periodic"})
 
 
+def peer_phase(sample):
+    """A reported second line phase rules out an isolated L1, whatever its value."""
+    return sample.get("measurand", DEFAULT_MEASURAND) == DEFAULT_MEASURAND and sample.get(
+        "phase"
+    ) not in (None, "N", "L1", "L1-N")
+
+
 def location_reading(samples, context, *, multiphase, location="Outlet"):
     """Prefer a whole register. An isolated L1 or L1-N can represent the outlet."""
     totals = []
@@ -49,10 +56,7 @@ def final_reading(closing, stamp, *, multiphase):
         for sample in group.get("sampled_value", ()):
             if sample.get("location", "Outlet") != "Outlet":
                 continue
-            if (
-                sample.get("phase") in ("L2", "L3", "L2-N", "L3-N")
-                and energy_value(sample) is not None
-            ):
+            if peer_phase(sample):
                 multiphase = True
             if instant == stamp:
                 samples.append(sample)
