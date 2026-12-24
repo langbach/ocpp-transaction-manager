@@ -296,9 +296,20 @@ class TransactionManager:
         return replace(result, kwh=session.energy(total), register_kwh=total)
 
     def stop(
-        self, tx: int, timestamp: str, meter_stop: int, *, generation: int, closing=()
+        self,
+        tx: int,
+        timestamp: str,
+        meter_stop: int,
+        *,
+        generation: int,
+        closing=(),
+        outlet: Outlet | None = None,
     ) -> Decision:
-        """Resolve an OCPP 1.6 stop. Never fall back to an unrelated live port."""
+        """Resolve an OCPP 1.6 stop. Never fall back to an unrelated live port.
+
+        The message names no connector. The host can name the outlet when it
+        has evidence of its own that settles an ambiguous stop.
+        """
         if generation != self.generation:
             return Decision(Outcome.STALE)
         stamp = _stop_time(timestamp)
@@ -314,7 +325,7 @@ class TransactionManager:
         key = (tx, stamp, meter_stop)
         if key in self._receipts or key in self._last.values():
             return Decision(Outcome.DUPLICATE)
-        match = self.resolve(tx)
+        match = self.resolve(tx, outlet)
         session = match.session
         if session is None:
             return match

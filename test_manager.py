@@ -384,3 +384,21 @@ def test_last_closed_id_is_remembered_beyond_the_receipt_window(hub):
         hub.stop(tx, END, 1000, generation=0)
     with pytest.raises(ValueError, match="already closed"):
         hub.start(Session(A, 1, None))
+
+
+def test_host_can_settle_an_ambiguous_stop(hub):
+    hub.restore(Session(B, 42, D(3)))
+    hub.start(Session(A, 42, D(1)))
+    assert hub.stop(42, END, 5000, generation=0).outcome == Outcome.AMBIGUOUS
+    result = hub.stop(42, END, 5000, generation=0, outlet=A)
+    assert result.outcome == Outcome.CLOSED and result.session.outlet == A
+    assert result.kwh == 4
+    assert hub.resolve(42).session.outlet == B
+    assert hub.stop(42, END, 5000, generation=0).outcome == Outcome.DUPLICATE
+
+
+def test_named_outlet_never_overrides_the_transaction_id(hub):
+    hub.start(Session(A, 42, D(1)))
+    assert hub.stop(43, END, 5000, generation=0, outlet=A).outcome == Outcome.STALE
+    assert hub.stop(42, END, 5000, generation=0, outlet=B).outcome == Outcome.UNKNOWN
+    assert hub.resolve(42).session.outlet == A

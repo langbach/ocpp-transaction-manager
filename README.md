@@ -18,7 +18,7 @@ python demo.py
 
 ```text
 Restart    4241 unknown, 4242 closed at 3.901 kWh
-Two ports  42 ambiguous, both records preserved
+Two ports  42 ambiguous, then closed on connector 2 at 3 kWh
 Retry      42 duplicate after 3.500 kWh, 43 still matched
 ```
 
@@ -42,7 +42,7 @@ the car is charging.
 | --- | --- | --- |
 | One matching record | `matched` | Use that session's baseline |
 | No matching record | `unknown` | Wait for more evidence |
-| Multiple candidates, no connector | `ambiguous` | Keep all candidates intact |
+| Multiple candidates, no connector | `ambiguous` | Keep all candidates intact. Name the connector once known |
 | A different live session owns the named connector, or work predates a reboot | `stale` | Discard that work |
 | A previously accepted stop is repeated | `duplicate` | Leave any successor alone |
 | A stop has an exact owner and passes the time checks | `closed` | Persist the result |
@@ -62,7 +62,8 @@ observable. They can stay in the application even if matching is shared.
   received a stop, so the application can settle it. A start for an ID that
   was recently closed on the same connector is a late duplicate and raises
   `ValueError`. Unknown or ambiguous stops are never assigned by elimination.
-  Replay a held stop only when the application has new evidence.
+  Replay a held stop only when the application has new evidence. Pass
+  `outlet` to `stop` when that evidence identifies the connector.
 - The host classifies boot reports. A requested report keeps the timeline.
   A genuine restart calls `boot(requested=False)` before delivering new
   measurements. During an unresolved trigger, hold incoming events in the
