@@ -109,7 +109,6 @@ def test_real_boot_and_stale_tasks(hub):
     hub.start(Session(A, 1, D(1)))
     hub.meter(A, 1, bucket(55, 4), generation=0)
     hub.boot(requested=False)
-    assert hub.stop(1, END, 5000, generation=0).outcome == Outcome.STALE
     assert hub.meter(A, 1, bucket(56, 5), generation=0).outcome == Outcome.STALE
     assert hub.meter(A, 1, bucket(2, 2), generation=1).kwh == 1
     assert hub.stop(1, bucket(1, 2)["timestamp"], 3000, generation=1).outcome == Outcome.STALE
@@ -402,3 +401,31 @@ def test_named_outlet_never_overrides_the_transaction_id(hub):
     assert hub.stop(43, END, 5000, generation=0, outlet=A).outcome == Outcome.STALE
     assert hub.stop(42, END, 5000, generation=0, outlet=B).outcome == Outcome.UNKNOWN
     assert hub.resolve(42).session.outlet == A
+
+
+def test_boot_between_receipt_and_processing_does_not_lose_the_stop(hub):
+    """A stop reports a finished transaction. A later boot cannot undo it."""
+    hub.start(Session(A, 42, D(1)))
+    received = hub.generation
+    hub.boot(requested=False)
+    result = hub.stop(42, END, 5000, generation=received)
+    assert result.outcome == Outcome.CLOSED and result.kwh == 4
+    assert hub.resolve(42).outcome == Outcome.UNKNOWN
+
+
+def test_retry_after_boot_is_duplicate_for_either_generation(hub):
+    hub.start(Session(A, 42, D(1)))
+    hub.stop(42, END, 5000, generation=0)
+    hub.boot(requested=False)
+    assert hub.stop(42, END, 5000, generation=0).outcome == Outcome.DUPLICATE
+    assert hub.stop(42, END, 5000, generation=1).outcome == Outcome.DUPLICATE
+
+
+def test_stop_received_before_the_session_started_cannot_close_it(hub):
+    hub.start(Session(B, 42, D(1)))
+    hub.boot(requested=False)
+    hub.start(Session(B, 43, D(2)))
+    hub.start(Session(A, 42, D(3)))
+    assert hub.stop(42, END, 5000, generation=0).outcome == Outcome.STALE
+    assert hub.resolve(42).session.outlet == A
+    assert hub.stop(42, END, 5000, generation=1).kwh == 2

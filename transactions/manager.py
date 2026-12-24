@@ -105,6 +105,7 @@ class TransactionManager:
         self._periodic.accept_same_time_corrections = accept_same_time_corrections
         self._last_activity: dict[Outlet, _StopTime] = {}
         self._generation = 0
+        self._started_in: dict[Outlet, int] = {}
         self._direct: set[Outlet] = set()
         self._inlet: set[Outlet] = set()
         self._outlet_time: dict[Outlet, _StopTime] = {}
@@ -142,6 +143,7 @@ class TransactionManager:
         self._inlet.discard(p)
         self._direct.discard(p)
         self._live[p] = session
+        self._started_in[p] = self._generation
         # A start for a restored ID confirms that session.
         return displaced if displaced and displaced.tx != session.tx else None
 
@@ -310,8 +312,6 @@ class TransactionManager:
         The message names no connector. The host can name the outlet when it
         has evidence of its own that settles an ambiguous stop.
         """
-        if generation != self.generation:
-            return Decision(Outcome.STALE)
         stamp = _stop_time(timestamp)
         if (
             type(tx) is not int
@@ -330,6 +330,10 @@ class TransactionManager:
         if session is None:
             return match
         p = session.outlet
+        # A later boot does not undo a stop. Only a stop received in an earlier
+        # generation than the start must belong to a previous use of the ID.
+        if generation < self._started_in.get(p, 0):
+            return Decision(Outcome.STALE)
         boundary = self._last_activity.get(p)
         if boundary and boundary > stamp:
             return Decision(Outcome.STALE)
@@ -349,6 +353,7 @@ class TransactionManager:
         self._direct.discard(p)
         self._live.pop(p, None)
         self._saved.pop(p, None)
+        self._started_in.pop(p, None)
         self._last_activity.pop(p, None)
         self._registers.pop(p, None)
         self._multiphase.pop(p, None)

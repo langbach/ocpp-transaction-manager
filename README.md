@@ -43,7 +43,8 @@ the car is charging.
 | One matching record | `matched` | Use that session's baseline |
 | No matching record | `unknown` | Wait for more evidence |
 | Multiple candidates, no connector | `ambiguous` | Keep all candidates intact. Name the connector once known |
-| A different live session owns the named connector, or work predates a reboot | `stale` | Discard that work |
+| A different live session owns the named connector, or a reading predates a reboot | `stale` | Discard that work |
+| A stop was received before a reboot that the current session started after | `stale` | Leave the session open |
 | A previously accepted stop is repeated | `duplicate` | Leave any successor alone |
 | A stop has an exact owner and passes the time checks | `closed` | Persist the result |
 
@@ -68,7 +69,9 @@ observable. They can stay in the application even if matching is shared.
   A genuine restart calls `boot(requested=False)` before delivering new
   measurements. During an unresolved trigger, hold incoming events in the
   host and deliver them in arrival order once classified. Tag old asynchronous
-  work with its original generation. A reconnect alone is not a boot.
+  work with its original generation. A stop reports a finished transaction,
+  so a boot between its receipt and its processing does not invalidate it.
+  A reconnect alone is not a boot.
 - Supply validated snake_case dictionaries. Send one timestamp per `meter`
   call and combine fragments of that observation. Periodic readings take
   precedence over clock readings. A fresh outlet value more than 0.01 kWh
